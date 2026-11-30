@@ -2,6 +2,8 @@
 
 PhotoEval v1 critiques and scores photos with a vision model on local or remote Ollama. It saves results locally for ranking and HTML, CSV, or JSON export.
 
+![PhotoEval HTML report showing photo scores, ratings, and editing suggestions](photoeval-report.png)
+
 ## Features
 
 - **Auto-resume** — Saves each completed evaluation. Rerun the same command after an interruption to pick up where you left off.
