@@ -1,4 +1,4 @@
-import argparse, base64, csv, hashlib, html, io, json, os, sqlite3, sys, time, tomllib
+import argparse, base64, csv, hashlib, io, json, os, sqlite3, sys, time, tomllib
 from pathlib import Path
 from datetime import datetime, timezone
 import httpx
@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field, ValidationError
 from rich.console import Console
 from rich.table import Table
 from rich.progress import track
+
+from .html_report import render_html
 
 console = Console()
 KEYS = ['composition','lighting','color_tonal_quality','storytelling','technical_execution','originality','visual_hierarchy']
@@ -152,13 +154,10 @@ def report(rows,fmt,out,c):
             for r in records:
                 d={k:r[k] for k in ['path','model','genre','score','rating','seconds']}; d.update(r['result']['scores']); d['critique']=r['result']['critique']; w.writerow(d)
     else:
-        esc=lambda x:html.escape(str(x)); cards=[]
-        for r in records:
-            d=r['result']; img=''
-            try: img='<img loading="lazy" src="data:image/jpeg;base64,'+preview(Path(r['path']),{**c,'max_long_edge':480})[0]+'">'
-            except Exception: pass
-            cards.append(f'<article>{img}<h2>{esc(Path(r["path"]).name)} · {r["score"]}</h2><p>{esc(r["model"])} · {esc(r["rating"])}</p><p>{esc(d["critique"])}</p><details><summary>Full evaluation</summary><pre>{esc(json.dumps(d,indent=2))}</pre></details></article>')
-        out.write_text('<!doctype html><meta charset="utf-8"><title>PhotoEval</title><style>body{font:16px system-ui;background:#16181c;color:#eee;margin:32px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}article{background:#25282e;padding:16px;border-radius:10px}img{width:100%;height:260px;object-fit:contain}pre{white-space:pre-wrap;overflow-wrap:anywhere}h2{font-size:18px}</style><h1>PhotoEval · ranked photographs</h1><main>'+''.join(cards)+'</main>')
+        def thumbnail(path):
+            return preview(path, {**c, 'max_long_edge': 480})[0]
+
+        out.write_text(render_html(records, thumbnail), encoding='utf-8')
     console.print(f'Report: {out}')
 
 def main():
