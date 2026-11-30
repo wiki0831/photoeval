@@ -1,38 +1,83 @@
 # PhotoEval
-Lightweight photography critique CLI that supports local and remote Ollama servers with a configurable vision model.
 
-## Install
-Run these commands from the photoeval directory:
+PhotoEval v1 critiques and scores photos with a vision model on local or remote Ollama. It saves results locally for ranking and HTML, CSV, or JSON export.
+
+## Quick start
+
+With Ollama running and a vision model installed, run these commands from the project directory:
 
 ```sh
 uv sync
-uv run photoeval doctor
+uv run photoeval models
+uv run photoeval evaluate ./photos --limit 10
+uv run photoeval rank ./photos --top 10
+uv run photoeval report ./photos --output ./photo-report.html
 ```
-### Local Ollama
 
-PhotoEval defaults to `http://127.0.0.1:11434` and `qwen3.5:latest`. With Ollama running locally, use `uv run photoeval models` to list installed models and select a vision model with `--model`.
-
-### Remote Ollama
-
-Pass your server URL with `--base-url` for one command, or set `PHOTOEVAL_OLLAMA_URL` for your environment. To save the URL, run `uv run photoeval config init` if needed and edit `base_url` in `~/.config/photoeval/config.toml`.
-
-### Commands
-
-Prefix these commands with `uv run`, or install globally with `uv tool install .`.
+## Ollama and config
 
 ```sh
-photoeval models
-photoeval evaluate ~/Pictures/Test --limit 10
-photoeval evaluate ~/Pictures/Test --recursive --genre street
-photoeval rank ~/Pictures/Test --top 10
-photoeval show ~/Pictures/Test/photo.jpg
-photoeval benchmark ~/Pictures/Test --models qwen3.5:latest,bonsai-2:27b,qwen3.8:27b --limit 5
-photoeval report ~/Pictures/Test --format html --output ./photo-report.html
+# Check local Ollama with the default URL and model.
+uv run photoeval doctor --base-url http://127.0.0.1:11434 --model qwen3.5:latest
+
+# Check remote Ollama. Replace the example hostname with yours.
+uv run photoeval models --base-url http://ollama.example:11434
+export PHOTOEVAL_OLLAMA_URL=http://ollama.example:11434
+
+# Create config once, then edit ~/.config/photoeval/config.toml for saved defaults.
+uv run photoeval config init
+uv run photoeval config show
 ```
-Resume is automatic; use --force to reevaluate. --dry-run lists files without inference. Reports use latest result per image/model/genre, and can mix models unless --model is specified. Scores across models are not calibrated. Benchmark records per-image wall time (cached results retain original timing); use --force for fresh measurements. Models run sequentially. Optional RAW/HEIC support: `uv sync --extra raw` (or `uv tool install '.[raw]'`). RAW conversion is not a Lightroom rendering. Originals are read only; reports are written separately. HTTP is unencrypted: use trusted LAN and restricted firewall. No telemetry or cloud fallback. Reports contain private critiques, paths and thumbnails; protect them. Database: ~/.local/share/photoeval/results.db.
 
-## Scope
-Initial implementation: evaluation, cache, ranking, model discovery, benchmarks and HTML/CSV/JSON reports. Uses argparse instead of Typer, inline prompt and HTML, fixed weights, genre prompt hints, optional RAW conversion. No multi-image comparison, curation, XMP, technical metrics, custom profiles or EXIF export yet. Failed images are printed and retried on next run, not persisted. Live Ollama integration must be verified on your network. Unit tests: `python -m unittest discover -s tests`.
+## Evaluate and benchmark
 
-## JPEG-first selection
-Folder scans and benchmarks prefer JPEG over matching RAW by default (same directory, case-insensitive stem). RAW-only files remain eligible and require the optional raw extra. Use `--jpeg-only` to skip every non-JPEG or `--include-all` to evaluate both. Explicit single RAW paths remain eligible by default. `--dry-run` shows the selection without contacting Ollama. Rankings and reports hide paired RAW results by default, including older cached results; use `--include-all` to see them. If a matching JPEG is not yet evaluated, evaluate it first. Existing database records are preserved. RAW decoding tries a sufficiently large embedded JPEG first, then full conversion. Existing cached RAW results remain reusable; use `--force` to refresh them.
+```sh
+# Preview a recursive scan without contacting Ollama.
+uv run photoeval evaluate ./photos --recursive --limit 10 --dry-run
+
+# Critique one street photo with a preview capped at 1600 px on the long edge.
+uv run photoeval evaluate ./photos/street.jpg --genre street --max-long-edge 1600
+
+# Refresh results. Reruns normally reuse cached critiques.
+uv run photoeval evaluate ./photos --limit 10 --force
+
+# --resume is accepted. Cache reuse is already automatic.
+uv run photoeval evaluate ./photos --limit 10 --resume
+
+# Compare two installed vision models on five photos with fresh timings.
+uv run photoeval benchmark ./photos --models qwen3.5:latest,bonsai-2:27b --limit 5 --force
+```
+
+## JPEG and RAW
+
+```sh
+# Enable RAW and HEIC decoding.
+uv sync --extra raw
+
+# Default: keep JPEGs and unpaired RAWs. Pairs share a folder and stem, ignoring case.
+uv run photoeval evaluate ./photos --prefer-jpeg
+
+# Scan only JPEGs, or include both files in each JPEG/RAW pair.
+uv run photoeval evaluate ./photos --jpeg-only
+uv run photoeval evaluate ./photos --include-all
+
+# Evaluate a specific RAW file even when it has a matching JPEG.
+uv run photoeval evaluate ./photos/street.ARW
+```
+
+## Saved results
+
+```sh
+# Read one critique and rank results for one model.
+uv run photoeval show ./photos/street.jpg
+uv run photoeval rank ./photos --model qwen3.5:latest --top 10
+
+# Include saved paired RAW results, which folder rankings and reports hide by default.
+uv run photoeval report ./photos --include-all --format html --output ./photo-report.html
+uv run photoeval report ./photos --format csv --output ./photo-report.csv
+uv run photoeval report ./photos --format json --output ./photo-report.json
+
+# List commands or see options for a specific command.
+uv run photoeval --help
+uv run photoeval evaluate -h
+```
