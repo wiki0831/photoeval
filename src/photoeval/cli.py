@@ -232,7 +232,12 @@ def report(rows,fmt,out,c,source):
 def main():
     parser=argparse.ArgumentParser(prog='photoeval'); sub=parser.add_subparsers(dest='command',required=True)
     for name in ['doctor','models','evaluate','benchmark','rank','show','report','config']:
-        a=sub.add_parser(name); a.add_argument('--base-url'); a.add_argument('--model')
+        a = sub.add_parser(name)
+        a.add_argument('--base-url')
+        model_options = a.add_mutually_exclusive_group() if name == 'evaluate' else a
+        model_options.add_argument('--model')
+        if name == 'evaluate':
+            model_options.add_argument('--models', help='Comma-separated models, run in order')
         if name in ['evaluate','benchmark','rank','show','report']: a.add_argument('path')
         if name in ['evaluate','benchmark']:
             a.add_argument('--use-exif', action='store_true', default=None,
@@ -273,6 +278,9 @@ def main():
                 report(rows, args.format, output, c, args.path)
             return 0
         if args.command in ['evaluate','benchmark']:
+            names = [name.strip() for name in args.models.split(',')] if args.models is not None else [c['model']]
+            if not all(names):
+                raise ValueError('--models requires non-empty, comma-separated model names')
             all_paths=discover(args.path,c['recursive'],'include-all')
             selected=discover(args.path,c['recursive'],args.selection)
             paths=selected[:args.limit]
@@ -289,12 +297,13 @@ def main():
                     with db(c): pass
                     console.print(f'Database ready. Default model: {c["model"]}; installed: {c["model"] in lookup}')
                 return 0
-            names=args.models.split(',') if args.command=='benchmark' else [c['model']]; failures=0; cached=0; results=[]
-            workers = 1 if args.command == 'benchmark' else 2
             for name in names:
-                name = name.strip()
                 if name not in lookup:
                     raise ValueError(f'Model not installed: {name}')
+            failures = cached = 0
+            results = []
+            workers = 1 if args.command == 'benchmark' else 2
+            for name in names:
                 config = {**c, 'model': name}
                 batch = evaluate_batch(client, paths, config, lookup[name], args.force, workers)
                 with closing(batch):

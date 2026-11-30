@@ -77,8 +77,11 @@ photoeval evaluate ./photos --limit 10 --force
 # --resume is accepted. Cache reuse is already automatic.
 photoeval evaluate ./photos --limit 10 --resume
 
-# Compare two installed vision models on five photos, one request at a time.
-photoeval benchmark ./photos --models qwen3.5:latest,bonsai-2:27b --limit 5 --force
+# Evaluate the same photos with two models, finishing one model before starting the next.
+photoeval evaluate ./photos --models qwen3.5:latest,bonsai-2:latest
+
+# Measure fresh timings with one request at a time.
+photoeval benchmark ./photos --models qwen3.5:latest,bonsai-2:latest --limit 5 --force
 ```
 
 ## JPEG and RAW
