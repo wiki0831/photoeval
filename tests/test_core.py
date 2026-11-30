@@ -22,3 +22,16 @@ class Core(unittest.TestCase):
                 _,hit=evaluate_one(client,con,p,c,{'digest':'test'}); self.assertTrue(hit)
             self.assertEqual(p.read_bytes(),original)
 if __name__=='__main__': unittest.main()
+
+class Selection(unittest.TestCase):
+    def test_jpeg_preference(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d); (p/'sub').mkdir()
+            for name in ['A.ARW','a.JPG','b.NEF','c.jpeg','sub/a.ARW','d.PNG']:
+                (p/name).touch()
+            self.assertEqual({x.name for x in discover(p)}, {'a.JPG','b.NEF','c.jpeg','d.PNG'})
+            self.assertIn(p/'sub/a.ARW',discover(p,True))
+            self.assertEqual(len(discover(p,True,'include-all')),6)
+            self.assertEqual({x.name for x in discover(p,True,'jpeg-only')},{'a.JPG','c.jpeg'})
+            self.assertEqual(discover(p/'A.ARW'),[p/'A.ARW'])
+            self.assertEqual(discover(p/'A.ARW',selection='jpeg-only'),[])

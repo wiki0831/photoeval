@@ -55,19 +55,39 @@ def settings(args):
 def digest(v): return hashlib.sha256(json.dumps(v,sort_keys=True).encode()).hexdigest()
 def score(d): return round(sum(d[k]*w for k,w in zip(KEYS,WEIGHTS))/100,2)
 def rating(s): return next(t for n,t in [(95,'Exceptional'),(90,'Portfolio'),(80,'Strong'),(70,'Keep'),(60,'Developing'),(40,'Review'),(0,'Weak')] if s>=n)
-def discover(path,recursive=False):
+JPEG_EXT={'.jpg','.jpeg'}
+RAW_EXT={'.arw','.dng','.nef','.cr2','.cr3','.raf'}
+IMAGE_EXT=JPEG_EXT | RAW_EXT | {'.png','.tif','.tiff','.webp','.heic','.heif'}
+def pair_key(p): return (p.parent,p.stem.casefold())
+def discover(path,recursive=False,selection='prefer-jpeg'):
     p=Path(path).expanduser().resolve()
     if not p.exists(): raise ValueError(f'Path not found: {p}')
-    if p.is_file(): return [p]
-    ext={'.jpg','.jpeg','.png','.tif','.tiff','.webp','.heic','.heif','.arw','.dng','.nef','.cr2','.cr3','.raf'}
-    return sorted(x for x in (p.rglob('*') if recursive else p.iterdir()) if x.is_file() and x.suffix.lower() in ext)
+    if p.is_file():
+        if p.suffix.lower() not in IMAGE_EXT: raise ValueError(f'Unsupported image: {p}')
+        return [p] if selection!='jpeg-only' or p.suffix.lower() in JPEG_EXT else []
+    files=sorted(x for x in (p.rglob('*') if recursive else p.iterdir()) if x.is_file() and x.suffix.lower() in IMAGE_EXT)
+    if selection=='include-all': return files
+    if selection=='jpeg-only': return [x for x in files if x.suffix.lower() in JPEG_EXT]
+    jpeg_keys={pair_key(x) for x in files if x.suffix.lower() in JPEG_EXT}
+    return [x for x in files if x.suffix.lower() not in RAW_EXT or pair_key(x) not in jpeg_keys]
 def preview(p,c):
     source='rendered image'
-    if p.suffix.lower() in {'.arw','.dng','.nef','.cr2','.cr3','.raf'}:
+    if p.suffix.lower() in RAW_EXT:
         import rawpy
         with rawpy.imread(str(p)) as raw:
-            im=Image.fromarray(raw.postprocess(use_camera_wb=True,output_bps=8))
-        source='RAW conversion'
+            im=None
+            try:
+                thumb=raw.extract_thumb()
+                if thumb.format==rawpy.ThumbFormat.JPEG:
+                    with Image.open(io.BytesIO(thumb.data)) as embedded:
+                        candidate=ImageOps.exif_transpose(embedded).copy()
+                    if max(candidate.size)>=c['max_long_edge']:
+                        im=candidate; source='RAW embedded JPEG'
+            except (rawpy.LibRawError, OSError, ValueError):
+                pass
+            if im is None:
+                im=Image.fromarray(raw.postprocess(use_camera_wb=True,output_bps=8))
+                source='RAW conversion' 
     else:
         if p.suffix.lower() in {'.heic','.heif'}:
             from pillow_heif import register_heif_opener
@@ -107,11 +127,16 @@ def evaluate_one(client,con,p,c,model_info,force=False):
     con.execute('INSERT OR REPLACE INTO results VALUES (?,?,?,?,?,?,?,?)',row); con.commit()
     return dict(con.execute('SELECT * FROM results WHERE path=? AND cache_key=?',(str(p),key)).fetchone()),False
 
-def rows_for(con,path,model=None):
+def rows_for(con,path,model=None,selection="prefer-jpeg"):
     p=Path(path).expanduser().resolve(); out=[]; seen=set()
     for row in con.execute('SELECT * FROM results ORDER BY created DESC'):
         r=dict(row); q=Path(r['path']); k=(q,r['model'],r['genre'])
         if (q==p or p in q.parents) and (not model or r['model']==model) and k not in seen: out.append(r); seen.add(k)
+    if p.is_dir() and selection!='include-all':
+        if selection=='jpeg-only': out=[r for r in out if Path(r['path']).suffix.lower() in JPEG_EXT]
+        else:
+            keys={pair_key(x) for x in discover(p,True,'jpeg-only')}
+            out=[r for r in out if Path(r['path']).suffix.lower() not in RAW_EXT or pair_key(Path(r['path'])) not in keys]
     return sorted(out,key=lambda r:r['score'],reverse=True)
 def table(rows):
     t=Table('Photo','Model','Genre','Score','Rating','Seconds')
@@ -143,6 +168,11 @@ def main():
         if name in ['evaluate','benchmark','rank','show','report']: a.add_argument('path')
         if name in ['evaluate','benchmark']:
             a.add_argument('--genre'); a.add_argument('--max-long-edge',type=int); a.add_argument('--recursive',action='store_true'); a.add_argument('--limit',type=int); a.add_argument('--force',action='store_true'); a.add_argument('--resume',action='store_true'); a.add_argument('--dry-run',action='store_true')
+        if name in ['evaluate','benchmark','rank','report']:
+            group=a.add_mutually_exclusive_group()
+            for mode in ['prefer-jpeg','jpeg-only','include-all']:
+                group.add_argument('--'+mode,dest='selection',action='store_const',const=mode)
+            a.set_defaults(selection='prefer-jpeg')
         if name=='benchmark': a.add_argument('--models',required=True)
         if name=='rank': a.add_argument('--top',type=int,default=10)
         if name=='report': a.add_argument('--format',choices=['html','csv','json'],default='html'); a.add_argument('--output')
@@ -157,14 +187,18 @@ def main():
             else: console.print_json(data=c)
             return 0
         if args.command in ['rank','show','report']:
-            with db(c) as con: rows=rows_for(con,args.path,args.model)
+            with db(c) as con: rows=rows_for(con,args.path,args.model,getattr(args,"selection","include-all"))
             if args.command=='rank': table(rows[:args.top])
             elif args.command=='show':
                 for r in rows: console.print_json(data={**r,'result':json.loads(r['result'])})
             else: report(rows,args.format,args.output or str(Path.home()/'.local/share/photoeval'/f'report-{datetime.now().strftime("%Y%m%d-%H%M%S")}.{args.format}'),c)
             return 0
         if args.command in ['evaluate','benchmark']:
-            paths=discover(args.path,args.recursive)[:args.limit]; console.print(f'{len(paths)} images · {c["base_url"]}')
+            all_paths=discover(args.path,args.recursive,'include-all')
+            selected=discover(args.path,args.recursive,args.selection)
+            paths=selected[:args.limit]
+            console.print(f'Selection: {args.selection} | Skipped by format policy: {len(all_paths)-len(selected)}')
+            console.print(f'{len(paths)} images · {c["base_url"]}')
             if args.dry_run:
                 for p in paths: console.print(str(p),markup=False)
                 return 0
