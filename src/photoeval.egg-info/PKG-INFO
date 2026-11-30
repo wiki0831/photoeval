@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: photoeval
+Version: 0.1.0
+Requires-Python: >=3.11
+Requires-Dist: Pillow>=10
+Requires-Dist: httpx>=0.25
+Requires-Dist: rich>=13
+Requires-Dist: pydantic>=2
+Provides-Extra: raw
+Requires-Dist: rawpy; extra == "raw"
+Requires-Dist: pillow-heif; extra == "raw"

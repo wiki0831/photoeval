@@ -1,0 +1,8 @@
+Pillow>=10
+httpx>=0.25
+rich>=13
+pydantic>=2
+
+[raw]
+rawpy
+pillow-heif

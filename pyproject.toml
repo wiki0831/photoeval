@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "photoeval"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["Pillow>=10", "httpx>=0.25", "rich>=13", "pydantic>=2"]
+[project.optional-dependencies]
+raw = ["rawpy", "pillow-heif"]
+[project.scripts]
+photoeval = "photoeval.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
