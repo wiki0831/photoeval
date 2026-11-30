@@ -18,7 +18,7 @@ def capture_time(path):
         return ""
 
 
-def render_html(records, thumbnail):
+def render_html(records, thumbnail, source):
     photos = {}
     cards = []
     for record in records:
@@ -75,7 +75,7 @@ def render_html(records, thumbnail):
             if result.get(key)
         )
         cards.append(f"""
-<article data-model="{model}" data-score="{score}" data-captured="{captured}">
+<article data-rating="{rating}" data-model="{model}" data-score="{score}" data-captured="{captured}">
   {media}
   <div class="content">
     <div class="rating-row">
@@ -93,8 +93,20 @@ def render_html(records, thumbnail):
 </article>""")
 
     models = sorted({record["model"] for record in records}, key=str.casefold)
-    options = "".join(f'<option>{escape(model)}</option>' for model in models)
-    return PAGE.substitute(cards="".join(cards), options=options, count=len(cards))
+    ratings = dict.fromkeys(
+        record["rating"] for record in sorted(records, key=lambda record: -record["score"])
+    )
+    folder = Path(source).expanduser().resolve()
+    if folder.is_file():
+        folder = folder.parent
+    return PAGE.substitute(
+        cards="".join(cards),
+        model_options="".join(f"<option>{escape(model)}</option>" for model in models),
+        rating_options="".join(f"<option>{escape(rating)}</option>" for rating in ratings),
+        folder_uri=escape(folder.as_uri()),
+        folder_name=escape(folder.name or str(folder)),
+        count=len(cards),
+    )
 
 
 PAGE = Template("""<!doctype html>
@@ -109,6 +121,7 @@ PAGE = Template("""<!doctype html>
   body { margin: 0; background: #111412; color: #eef1eb; }
   .shell { max-width: 1480px; margin: auto; padding: clamp(16px, 4vw, 56px); }
   header { margin-bottom: 24px; }
+  .folder-link { color: #c2eda5; overflow-wrap: anywhere; }
   h1 { font-size: clamp(2rem, 5vw, 3.5rem); letter-spacing: -.06em; margin: 0; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end;
     border-block: 1px solid #343b35; padding: 16px 0; margin-bottom: 24px; }
@@ -163,9 +176,13 @@ PAGE = Template("""<!doctype html>
 </style>
 </head>
 <body><div class="shell">
-<header><h1>PhotoEval Report</h1></header>
+<header>
+  <h1>PhotoEval Report</h1>
+  <a class="folder-link" href="$folder_uri" target="_blank" rel="noopener">Open folder · $folder_name ↗</a>
+</header>
 <div class="toolbar">
-  <label>Model <select id="model"><option value="">All models</option>$options</select></label>
+  <label>Model <select id="model"><option value="">All models</option>$model_options</select></label>
+  <label>Rating <select id="rating"><option value="">All ratings</option>$rating_options</select></label>
   <label>Sort by <select id="sort">
     <option value="score-desc">Score · highest first</option>
     <option value="score-asc">Score · lowest first</option>
@@ -188,6 +205,7 @@ PAGE = Template("""<!doctype html>
 <script>
   const gallery = document.querySelector('#gallery');
   const model = document.querySelector('#model');
+  const rating = document.querySelector('#rating');
   const sort = document.querySelector('#sort');
   const count = document.querySelector('#count');
   const cards = [...gallery.children];
@@ -211,7 +229,9 @@ PAGE = Template("""<!doctype html>
     cards.sort(compare);
     let visible = 0;
     for (const card of cards) {
-      card.hidden = Boolean(model.value && card.dataset.model !== model.value);
+      const matchesModel = !model.value || card.dataset.model === model.value;
+      const matchesRating = !rating.value || card.dataset.rating === rating.value;
+      card.hidden = !(matchesModel && matchesRating);
       if (!card.hidden) visible += 1;
       gallery.append(card);
     }
@@ -250,6 +270,7 @@ PAGE = Template("""<!doctype html>
   });
 
   model.addEventListener('change', render);
+  rating.addEventListener('change', render);
   sort.addEventListener('change', render);
   render();
 </script>
