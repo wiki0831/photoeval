@@ -12,7 +12,7 @@ console = Console()
 KEYS = ['composition','lighting','color_tonal_quality','storytelling','technical_execution','originality','visual_hierarchy']
 WEIGHTS = [20,15,15,20,10,10,10]
 PROMPT = '''You are a discerning photography editor and constructive critic. Evaluate visible evidence, artistic intention, and genre. Avoid generic praise and score inflation. Do not penalize intentional grain, blur, shadows or unconventional composition. Explain each score specifically. Distinguish editing from reshooting. Do not invent camera settings or claim pixel-level defects from a resized preview. Return only schema-compliant JSON. Scores are subjective editorial judgments, not objective measurements.'''
-DEFAULT = {'base_url':'http://10.0.0.172:11434','model':'qwen3.5:latest','timeout':300,'num_ctx':8192,'num_predict':2048,'temperature':0.2,'keep_alive':'10m','max_long_edge':2048,'jpeg_quality':90,'database':'~/.local/share/photoeval/results.db','genre':'general'}
+DEFAULT = {'base_url':'http://127.0.0.1:11434','model':'qwen3.5:latest','timeout':300,'num_ctx':8192,'num_predict':2048,'temperature':0.2,'keep_alive':'10m','max_long_edge':2048,'jpeg_quality':90,'database':'~/.local/share/photoeval/results.db','genre':'general'}
 CONFIG = Path.home()/'.config/photoeval/config.toml'
 class Scores(BaseModel):
     composition: int = Field(ge=0,le=100)

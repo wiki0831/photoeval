@@ -1,2 +1,30 @@
 .DS_Store
-src/photoeval/__pycache__/*
+__pycache__/
+/build/
+
+# Python environments and packaging
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+/dist/
+.pytest_cache/
+.coverage
+/htmlcov/
+
+# Local settings and PhotoEval output
+.env
+.env.*
+!.env.example
+/config.toml
+/.config/photoeval/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/photo-report.*
+/report-*.html
+/report-*.csv
+/report-*.json
