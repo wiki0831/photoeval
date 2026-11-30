@@ -7,7 +7,8 @@ PhotoEval v1 critiques and scores photos with a vision model on local or remote 
 - **Auto-resume** — Saves each completed evaluation. Rerun the same command after an interruption to pick up where you left off.
 - **Local or remote Ollama** — Choose an installed vision model or benchmark several on the same photos.
 - **JPEG-first** — Skips paired RAW files by default, with options to use only JPEGs or include both. RAW and HEIC support is optional.
-- **EXIF-aware critique** — Opt in to using shutter speed, aperture, ISO, and focal length as context.
+- **EXIF-aware critique** — Uses shutter speed, aperture, ISO, and focal length as context when available.
+- **Parallel evaluation** — Keeps up to two photos in flight. Ollama can process both when its server configuration and memory allow it.
 - **Interactive reports** — Filter by model or rating, sort by score or capture time, and click for full-size originals. Export CSV or JSON as well.
 
 ## Install and quick start
@@ -29,7 +30,8 @@ photoeval doctor
 photoeval models
 photoeval evaluate ./photos --limit 10
 photoeval rank ./photos --top 10
-photoeval report ./photos --output ./photo-report.html
+# Save the report in ./photos.
+photoeval report ./photos
 ```
 
 ## Ollama and config
@@ -59,13 +61,15 @@ export PHOTOEVAL_OLLAMA_URL=http://ollama.example:11434
 
 ```sh
 # Preview a recursive scan without contacting Ollama.
-photoeval evaluate ./photos --recursive --limit 10 --dry-run
+photoeval evaluate ./photos --limit 10 --dry-run
 
 # Critique one street photo with a preview capped at 1600 px on the long edge.
 photoeval evaluate ./photos/street.jpg --genre street --max-long-edge 1600
 
-# Send shutter speed, aperture, ISO and focal length to Ollama as critique context.
-photoeval evaluate ./photos --use-exif
+# Scan subfolders and include available exposure settings by default.
+# For top-level-only scans or image-only prompts, set recursive = false
+# or use_exif = false in ~/.config/photoeval/config.toml.
+photoeval evaluate ./photos
 
 # Refresh results. Reruns normally reuse cached critiques.
 photoeval evaluate ./photos --limit 10 --force
@@ -73,7 +77,7 @@ photoeval evaluate ./photos --limit 10 --force
 # --resume is accepted. Cache reuse is already automatic.
 photoeval evaluate ./photos --limit 10 --resume
 
-# Compare two installed vision models on five photos with fresh timings.
+# Compare two installed vision models on five photos, one request at a time.
 photoeval benchmark ./photos --models qwen3.5:latest,bonsai-2:27b --limit 5 --force
 ```
 

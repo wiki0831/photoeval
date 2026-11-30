@@ -1,3 +1,5 @@
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
 from math import isfinite
 from numbers import Real
 
@@ -24,7 +26,7 @@ EXIF_GUIDANCE = (
     "or lower a score solely because of a setting, and avoid assuming crop factor "
     "or 35 mm equivalent focal length."
 )
-DEFAULT = {'base_url':'http://127.0.0.1:11434','model':'qwen3.5:latest','timeout':300,'num_ctx':8192,'num_predict':2048,'temperature':0.2,'keep_alive':'10m','max_long_edge':2048,'jpeg_quality':90,'database':'~/.local/share/photoeval/results.db','genre':'general'}
+DEFAULT = {'base_url':'http://127.0.0.1:11434','model':'qwen3.5:latest','timeout':300,'num_ctx':8192,'num_predict':2048,'temperature':0.2,'keep_alive':'10m','max_long_edge':2048,'jpeg_quality':90,'database':'~/.local/share/photoeval/results.db','genre':'general','recursive':True,'use_exif':True}
 CONFIG = Path.home()/'.config/photoeval/config.toml'
 class Scores(BaseModel):
     composition: int = Field(ge=0,le=100)
@@ -60,7 +62,7 @@ def settings(args):
     if CONFIG.exists(): c.update(tomllib.loads(CONFIG.read_text()))
     for k,e in [('base_url','PHOTOEVAL_OLLAMA_URL'),('model','PHOTOEVAL_MODEL')]:
         if e in os.environ: c[k]=os.environ[e]
-    for k in ['model','genre','base_url','max_long_edge']:
+    for k in ['model','genre','base_url','max_long_edge','recursive','use_exif']:
         if getattr(args,k,None) is not None: c[k]=getattr(args,k)
     return c
 
@@ -143,7 +145,9 @@ def exposure_settings(path):
         return {}
 
 
-def evaluate_one(client,con,p,c,model_info,force=False,*,use_exif=False):
+def evaluate_one(client,con,p,c,model_info,force=False,*,use_exif=None):
+    if use_exif is None:
+        use_exif = c.get('use_exif', True)
     with p.open('rb') as f: filehash=hashlib.file_digest(f,'sha256').hexdigest()
     exposure = exposure_settings(p) if use_exif else {}
     key_parts = [filehash,model_info.get('digest'),c['model'],c['genre'],c['max_long_edge'],c['jpeg_quality'],c['num_ctx'],c['num_predict'],c['temperature'],PROMPT,WEIGHTS,Evaluation.model_json_schema()]
@@ -170,6 +174,29 @@ def evaluate_one(client,con,p,c,model_info,force=False,*,use_exif=False):
     row=(str(p),key,c['model'],c['genre'],score(result['scores']),json.dumps(result),time.monotonic()-start,datetime.now(timezone.utc).isoformat())
     con.execute('INSERT OR REPLACE INTO results VALUES (?,?,?,?,?,?,?,?)',row); con.commit()
     return dict(con.execute('SELECT * FROM results WHERE path=? AND cache_key=?',(str(p),key)).fetchone()),False
+
+def evaluate_batch(client, paths, config, model_info, force, workers):
+    def evaluate(path):
+        # SQLite connections belong to the thread using them. Each result commits
+        # on completion, and the connection stays out of a write transaction during inference.
+        with closing(db(config)) as connection:
+            return evaluate_one(client, connection, path, config, model_info, force)
+
+    remaining = iter(paths)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        pending = {
+            executor.submit(evaluate, path): path
+            for path in (next(remaining, None) for _ in range(workers))
+            if path is not None
+        }
+        while pending:
+            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in completed:
+                yield pending.pop(future), future
+                path = next(remaining, None)
+                if path is not None:
+                    pending[executor.submit(evaluate, path)] = path
+
 
 def rows_for(con,path,model=None,selection="prefer-jpeg"):
     p=Path(path).expanduser().resolve(); out=[]; seen=set()
@@ -208,9 +235,9 @@ def main():
         a=sub.add_parser(name); a.add_argument('--base-url'); a.add_argument('--model')
         if name in ['evaluate','benchmark','rank','show','report']: a.add_argument('path')
         if name in ['evaluate','benchmark']:
-            a.add_argument('--use-exif', action='store_true',
-                           help='Include exposure settings in the prompt sent to Ollama')
-            a.add_argument('--genre'); a.add_argument('--max-long-edge',type=int); a.add_argument('--recursive',action='store_true'); a.add_argument('--limit',type=int); a.add_argument('--force',action='store_true'); a.add_argument('--resume',action='store_true'); a.add_argument('--dry-run',action='store_true')
+            a.add_argument('--use-exif', action='store_true', default=None,
+                           help='Include exposure settings (enabled by default)')
+            a.add_argument('--genre'); a.add_argument('--max-long-edge',type=int); a.add_argument('--recursive',action='store_true',default=None); a.add_argument('--limit',type=int); a.add_argument('--force',action='store_true'); a.add_argument('--resume',action='store_true'); a.add_argument('--dry-run',action='store_true')
         if name in ['evaluate','benchmark','rank','report']:
             group=a.add_mutually_exclusive_group()
             for mode in ['prefer-jpeg','jpeg-only','include-all']:
@@ -234,11 +261,20 @@ def main():
             if args.command=='rank': table(rows[:args.top])
             elif args.command=='show':
                 for r in rows: console.print_json(data={**r,'result':json.loads(r['result'])})
-            else: report(rows,args.format,args.output or str(Path.home()/'.local/share/photoeval'/f'report-{datetime.now().strftime("%Y%m%d-%H%M%S")}.{args.format}'),c,args.path)
+            else:
+                output = args.output
+                if output is None:
+                    source = Path(args.path).expanduser()
+                    if not source.exists():
+                        raise ValueError(f'Path not found: {source}. Use --output to export saved results elsewhere.')
+                    folder = source if source.is_dir() else source.parent
+                    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                    output = folder / f'report-{timestamp}.{args.format}'
+                report(rows, args.format, output, c, args.path)
             return 0
         if args.command in ['evaluate','benchmark']:
-            all_paths=discover(args.path,args.recursive,'include-all')
-            selected=discover(args.path,args.recursive,args.selection)
+            all_paths=discover(args.path,c['recursive'],'include-all')
+            selected=discover(args.path,c['recursive'],args.selection)
             paths=selected[:args.limit]
             console.print(f'Selection: {args.selection} | Skipped by format policy: {len(all_paths)-len(selected)}')
             console.print(f'{len(paths)} images · {c["base_url"]}')
@@ -254,14 +290,25 @@ def main():
                     console.print(f'Database ready. Default model: {c["model"]}; installed: {c["model"] in lookup}')
                 return 0
             names=args.models.split(',') if args.command=='benchmark' else [c['model']]; failures=0; cached=0; results=[]
-            with db(c) as con:
-                for name in names:
-                    name=name.strip()
-                    if name not in lookup: raise ValueError(f'Model not installed: {name}')
-                    for p in track(paths,description=name):
+            workers = 1 if args.command == 'benchmark' else 2
+            for name in names:
+                name = name.strip()
+                if name not in lookup:
+                    raise ValueError(f'Model not installed: {name}')
+                config = {**c, 'model': name}
+                batch = evaluate_batch(client, paths, config, lookup[name], args.force, workers)
+                with closing(batch):
+                    for path, future in track(batch, total=len(paths), description=name):
                         try:
-                            r,hit=evaluate_one(client,con,p,{**c,'model':name},lookup[name],args.force,use_exif=args.use_exif); results.append(r); cached+=hit
-                        except Exception as e: failures+=1; console.print(f'Failed: {p.name}: {type(e).__name__}: {str(e)[:250]}',markup=False)
+                            result, hit = future.result()
+                            results.append(result)
+                            cached += hit
+                        except Exception as exc:
+                            failures += 1
+                            console.print(
+                                f'Failed: {path.name}: {type(exc).__name__}: {str(exc)[:250]}',
+                                markup=False,
+                            )
             table(sorted(results,key=lambda r:r['score'],reverse=True)[:20]); console.print(f'Completed: {len(results)} | Cached: {cached} | Failed: {failures}'); return int(failures>0)
     except KeyboardInterrupt: console.print('Interrupted. Completed results saved.'); return 130
     except Exception as e: console.print(f'Error: {e}',markup=False); return 1
